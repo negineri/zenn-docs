@@ -6,6 +6,8 @@ topics: ["proxmox", "ceph", "qemu", "kvm", "performance"]
 published: true
 ---
 
+この記事は [Proxmox Advent Calendar 2026](https://qiita.com/advent-calendar/2026/proxmox) 3 日目の記事です。
+
 Proxmox VE の VM ディスクでキャッシュモードを `writeback` に変えると、何が起きるでしょうか。
 手元の 3 ノードクラスタ（Proxmox VE 9.2 / Ceph 20.2）で Ceph RBD とローカルの SATA SSD の両方を測ったところ、同じ `writeback` なのに振る舞いがまったく違いました。
 
