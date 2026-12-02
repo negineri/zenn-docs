@@ -1,64 +1,87 @@
 ---
-title: "Ubuntu 26.04 の cloud image で固定 IP が付かないバグと cloud-init 側の修正"
+title: "Ubuntu 26.04 の固定 IP バグと、作ったばかりの修正版配布サイトが不要になる見込み"
 emoji: "💿"
 type: "tech"
 topics: ["proxmox", "ubuntu", "cloudinit", "linux"]
 published: true
 ---
 
-<!-- cspell:ignore cloudimg cloudinit dracut downable initramfs netplan networkd resolute systemd virt witenp -->
+<!-- cspell:ignore cloudimg cloudinit dracut downable guestfish initramfs netplan networkd resolute systemd virt witenp -->
 
-## はじめに
+## 作ったばかりの配布サイトに、終わりの見通しが立った
 
-筆者は、Ubuntu 26.04 の cloud image を修正して配布するサイト [cloud-images.witenp.com](https://cloud-images.witenp.com/) を自宅の Proxmox VE 環境（os1）に作りました。
-しかし、対象のバグに対する修正が cloud-init の上流にマージされたため、修正入りのイメージが配布されるようになれば、この配布サイトは不要になる見込みです。
-本記事では、配布サイト側の回避策ではなく、バグそのものの仕組みと上流の修正内容を記録します。
-読者は、固定 IP を指定したのに DHCP のアドレスで起動する現象を見たときに、ゲスト側の設定ミスか、起動順序の問題かを切り分けられるようになります。
+2026年11月18日、筆者は自宅の Proxmox VE 環境（os1）に、Ubuntu 26.04 の修正版 cloud image を配布するサイト [cloud-images.witenp.com](https://cloud-images.witenp.com/) を公開しました。
+上流の日次ビルドを6時間ごとに追跡し、イメージを自動で加工して配る仕組みです。
+ところが、このサイトは短期間で不要になる見込みです。
+対象のバグに対する修正が、cloud-init の上流にマージされたからです。
 
-確認した組み合わせは次のとおりです。
+時系列を並べると、サイトの寿命の短さが分かります。
 
-- Proxmox VE 上の VM で、cloud-init の network-config に固定 IP と `set-name: eth0` が入る構成である
-- Ubuntu 26.04（resolute）の cloud image で、cloud-init 26.1 および 26.2、netplan 1.2、dracut 110 の組み合わせである
-- 上流の Issue は [canonical/cloud-init#6887](https://github.com/canonical/cloud-init/issues/6887) で、修正は [PR #7085](https://github.com/canonical/cloud-init/pull/7085) である
+| 日付 | 出来事 |
+| --- | --- |
+| 2026年5月16日 | 上流に Issue [#6887](https://github.com/canonical/cloud-init/issues/6887) が報告される |
+| 2026年11月10日 | 修正 PR [#7085](https://github.com/canonical/cloud-init/pull/7085) が上流の `main` にマージされる |
+| 2026年11月18日 | 筆者が修正版イメージの配布サイトを公開する |
+| 2026年12月2日 | Ubuntu 26.04 向けパッケージは 26.2 系のままで、修正は未収録である |
 
-## 症状
+修正はマージ済みですが、配布されるイメージにはまだ入っていません。
+だからサイトは今日も必要で、修正入りのイメージが出た時点で役目を終えます。
+本記事は、その短い期間に必要だったバグの仕組みと、サイト側で取った回避策の記録です。
 
+## 固定 IP を指定したのに、VM が30分帰ってこない
+
+発端は、テスト VM の初回起動です。
 Proxmox VE では、VM の `ipconfig0` で固定 IP を指定できます。
-指定した内容は cloud-init の network-config としてゲストに渡ります。
-このバグがあるイメージでは、初回起動で次の症状が出ます。
+指定した内容は cloud-init の network-config としてゲストに渡り、ゲスト側でネットワーク設定に反映されます。
 
-- 固定 IP ではなく、DHCP で取得したアドレスが NIC に付く
-- NIC の名前が `eth0` ではなく `ens18` のままになる
+検証用の VM を Ubuntu 26.04 の公式イメージで起動したところ、固定 IP は付きませんでした。
+NIC は `eth0` ではなく `ens18` のままで、固定 IP とは別の DHCP のアドレスを取得していました。
+初回起動は約30分進まず、VM を貸し出す側の処理がようやく接続できたのは起動から30分後でした。
+cloud-init のログには、次のエラーが2回残っていました。
+
+```text
+[busy] Error renaming mac=... from ens18 to eth0
+```
+
+確認した組み合わせは、cloud-init 26.1 および 26.2、netplan 1.2、dracut 110 です。
+症状には、ほかに次の特徴があります。
+
 - `eth0` が現れないため、ネットワークのオンライン待ちで起動に約2分かかる
-- cloud-init のログに `[busy] Error renaming mac=... from ens18 to eth0` が残る
+- 再起動するとアドレスが変わる場合がある
 
-ゲスト内の netplan の設定ファイルを確認すると、固定 IP と `set-name: eth0` は正しく生成されています。
+## 設定ファイルは、どこも間違っていない
+
+最初に疑うのは設定です。
+しかし、ゲスト内の netplan の設定ファイルを確認すると、固定 IP と `set-name: eth0` は正しく生成されていました。
 Proxmox 側の設定にも、cloud-init の設定生成にも誤りはありません。
-生成された設定が、実際の NIC に適用されないことが問題です。
 
-## バグが発生する仕組み
+つまり、設定は正しく作られているのに、実際の NIC に適用されていません。
+問題は設定の中身ではなく、起動の途中で起きています。
+手がかりは `[busy]`、つまり「NIC が使用中なので名前を変えられない」というエラーです。
+では、起動直後の NIC を誰が使っていたのでしょうか。
 
-### initramfs が先にアドレスを取得する
+## NIC を先に使っていたのは initramfs
 
 Ubuntu 26.04 の cloud image の initramfs は dracut で構成されています。
 initramfs 内の systemd-networkd は、実ルートへ移る前に NIC を `ens18` として上げます。
 この段階で、DHCP のアドレスやリンクローカルアドレス（169.254.x.x）を取得します。
+
 ローカルディスクから起動する VM では、initramfs がネットワークを使う必要はありません。
 それでもアドレスの取得だけが先に行われます。
+実ルートの cloud-init が netplan の設定を生成し、`eth0` へリネームしようとした時点では、NIC はすでにアドレスを持っています。
+ここまでが、従来から知られていた発生の流れです。
+ただし、アドレスが付いていること自体は、本来リネームを止める理由にはなりません。
+続きは cloud-init の判定の中にありました。
 
-### cloud-init がリネーム可否を判定する
+## 判定の非対称が、リネームを止めていた
 
-実ルートの cloud-init は、network-config から netplan の設定を生成します。
-設定には MAC アドレスによる一致と、`eth0` へのリネーム（`set-name`）が含まれます。
-リネームの前に cloud-init は対象の NIC を停止できるか、つまり使用中でないかを判定します。
+cloud-init はリネームの前に、対象の NIC を停止できるか、つまり使用中でないかを判定します。
 この判定をするのが `_get_current_rename_info()` です。
 判定では `ip addr show` の出力を見て、NIC に付いているアドレスを確認します。
 
 ここに IPv4 と IPv6 で非対称な実装がありました。
 IPv6 の確認では `permanent scope global` で絞り込み、恒常的に割り当てられたアドレスだけを対象にしていました。
 一方で IPv4 の確認には絞り込みがなく、自動で付いたアドレスも対象になっていました。
-
-### 自動で付いたアドレスが「使用中」と判定される
 
 initramfs が取得した DHCP のアドレスは `dynamic` なアドレスです。
 リンクローカルアドレスは `scope link` のアドレスです。
@@ -73,11 +96,50 @@ initramfs が取得した DHCP のアドレスは `dynamic` なアドレスで�
 3. 固定 IP の設定は適用されず、initramfs が取得した DHCP の設定が残る
 4. オンライン待ちは `eth0` を待ち続け、タイムアウトまで起動が進まない
 
-## 上流の修正
+最初の30分と2分は、どちらもこの連鎖の結果です。
 
-PR #7085 は 2026年11月10日に cloud-init の `main` ブランチへマージされました。
-修正は、IPv4 の確認にも IPv6 と同じ `permanent scope global` の絞り込みを加えるものです。
+## 回避策は、initramfs で NIC を上げないこと
+
+バグの修正を待つ間に取れる回避策は、cloud-init がリネームできる状態で NIC を渡すことです。
+GRUB の引数に次の2つを加え、initramfs 内の systemd-networkd だけを mask します。
+
+- `rd.systemd.mask=systemd-networkd.service` を追加する
+- `rd.systemd.mask=systemd-networkd.socket` を追加する
+
+`rd.systemd.mask=` は initramfs 内でのみ有効な引数です。
+実ルートの systemd には影響しないため、起動後のネットワーク設定は通常どおり行われます。
+NIC が未使用のまま cloud-init に渡るため、`eth0` へのリネームが成功します。
+テスト VM でこの加工を入れて再起動したところ、起動は10.4秒で完了し、固定 IP が最初から付きました。
+制約として、ルートファイルシステムが iSCSI や NFS の上にある構成では使えません。
+initramfs のネットワーク自体が必要な構成だからです。
+
+## それでも配布サイトまで作った理由
+
+VM が1台だけなら、取得したイメージに同じ加工をしてテンプレート化すれば足ります。
+配布サイトを作ったのは、日次ビルドに追従する必要があったためです。
+Ubuntu 26.04 は開発中のリリースで、追跡対象の上流イメージは日次で更新されます。
+複数の VM 作成経路で同じ修正版を使い回すには、加工済みのイメージを1か所から配る形が合っていました。
+
+サイト側の処理は次のとおりです。
+
+- 6時間ごとに上流の最新イメージを取得し、`SHA256SUMS` と照合する
+- `virt-customize` でイメージを起動せずに加工し、`guestfish` で加工結果を検証する
+- 別のディレクトリで作成し、rename で公開する
+
+加工の内容は GRUB の引数の追加のほか、`qemu-guest-agent` のインストールと `/etc/machine-id` を空に戻すことです。
+`machine-id` を空に戻すのは、`virt-customize` が加工時に ID を書き込むためです。
+そのまま配布すると全クローンで ID が重なり、DHCP のクライアント ID まで重なります。
+
+選ばなかった方法も記録しておきます。
+cloud-init の修正をバックポートしたパッケージをイメージに入れる方法は、cloud-init のバージョンに固定され、日次ビルドへの追跡と相性が悪いです。
+dracut の network モジュールを initramfs から外す方法は、initramfs の作り直しが必要で、ネットワークブートに関係するモジュールまで巻き込むおそれがあります。
+GRUB の引数による方法は、引数を削除すれば元の状態に戻せます。
+
+## 上流の修正は、IPv4 にも同じ絞り込みを加えるものだった
+
+サイト公開の8日前にマージされていた PR #7085 の内容は、判定の非対称を正すものです。
 タイトルは `fix(net): ignore auto-assigned IPv4 addresses in rename downable check` です。
+修正は、IPv4 の確認にも IPv6 と同じ `permanent scope global` の絞り込みを加えます。
 
 この絞り込みにより、アドレスの扱いは次のように変わります。
 
@@ -90,42 +152,24 @@ PR #7085 は 2026年11月10日に cloud-init の `main` ブランチへマージ
 修正には単体テストの追加も含まれ、DHCP、リンクローカル、静的割り当ての各ケースで判定が確認されています。
 Issue #6887 はこの PR のマージでクローズされました。
 
-### 修正が手元のイメージに届くまでの状態
+なお、サイトを作った時点の筆者の記録では、この PR は未マージとされていました。
+マージの日付はあとから確認したものです。
+順序がどうであれ、結論は変わりません。
+修正は上流に入りましたが、イメージにはまだ入っていないため、その間をつなぐ回避策が必要でした。
 
-2026年12月2日に確認した時点では、修正は上流の `main` に入った段階です。
-Ubuntu 26.04 向けの cloud-init パッケージは 26.2 系で、この修正は含まれていません。
-そのため、現在の Ubuntu 公式の cloud image を使う限り、症状は再現します。
-修正を含むパッケージが cloud image に反映されれば、次に述べる回避策は不要になります。
-反映の時期はパッケージ側の更新に依存するため、本記事では見込みとして扱います。
+## サイトを閉じる条件
 
-## 回避策として作った配布サイト
+サイトを閉じるのは、修正入りの公式イメージで次の2点を確認できたときです。
 
-修正が届くまでの回避策は、initramfs で NIC を上げないことです。
-GRUB の引数に次の2つを加え、initramfs 内の systemd-networkd だけを mask します。
+- 初回起動で `eth0` に固定 IP が付く
+- cloud-init のログに `[busy]` のリネームエラーが残らない
 
-- `rd.systemd.mask=systemd-networkd.service` を追加する
-- `rd.systemd.mask=systemd-networkd.socket` を追加する
+確認できたら、VM の作成経路が参照するイメージを上流のものへ戻し、サイト側の追跡と加工を止めます。
+確認に使うのは、バグを再現させたときと同じテスト VM の経路です。
+再現したときと同じ条件で直っていることを確かめてから閉じます。
 
-`rd.systemd.mask=` は initramfs 内でのみ有効な引数です。
-実ルートの systemd には影響しないため、起動後のネットワーク設定は通常どおり行われます。
-NIC が未使用のまま cloud-init に渡るため、`eth0` へのリネームが成功し、固定 IP が初回起動から付きます。
-制約として、ルートファイルシステムが iSCSI や NFS の上にある構成では使えません。
-initramfs のネットワーク自体が必要な構成だからです。
-
-cloud-images.witenp.com では、この加工を上流の日次ビルドに対して自動で行っています。
-処理は6時間ごとに上流を確認し、`virt-customize` でイメージを起動せずに加工してから公開します。
-加工の内容は GRUB の引数の追加のほか、`qemu-guest-agent` のインストールと `/etc/machine-id` を空に戻すことです。
-`machine-id` を空に戻すのは、`virt-customize` が加工時に ID を書き込むためです。
-そのまま配布すると全クローンで ID が重なり、DHCP のクライアント ID まで重なります。
-
-自前の VM 1台だけが対象であれば、配布サイトは不要です。
-取得したイメージに同じ加工をしてテンプレート化すれば足ります。
-配布サイトを作ったのは、日次ビルドに追従して複数の VM 作成経路で同じ修正版を使い回すためです。
-上流の修正がイメージに反映された時点で、この追従と加工は役割を終えます。
-
-## 現象を見たときの切り分け
-
-固定 IP が付かない場合は、まずゲスト内で次の2点を確認します。
+最後に、同じ現象を見たときの切り分けを残します。
+固定 IP が付かない場合は、ゲスト内で次の2点を確認します。
 
 ```bash
 grep -r "set-name" /etc/netplan/
@@ -134,3 +178,4 @@ grep "Error renaming" /var/log/cloud-init.log
 
 `set-name: eth0` を含む設定が生成されているのに `[busy]` のリネームエラーが残っていれば、本記事のバグに該当します。
 設定自体が生成されていない場合は、Proxmox 側の cloud-init 設定や network-config の渡し方を先に確認する対象です。
+修正入りのイメージが広まれば、この切り分け自体も過去のものになります。
