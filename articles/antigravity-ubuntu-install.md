@@ -156,8 +156,10 @@ install -m 755 "$HOME/.local/share/applications/antigravity.desktop" "$shortcut"
 起動中のままファイルを差し替えないよう、Antigravity を終了します。端末で次のコマンドを実行し、何も出力されないこと（終了コード `1`）を確認してください。
 
 ```bash
-pgrep -f "$HOME/.local/opt/Antigravity-x64/antigravity"
+pgrep -f "$HOME/.local/opt/Antigravity-x64/"
 ```
+
+Antigravity は本体の `antigravity` のほかに `resources/bin/language_server` などのプロセスも起動するため、展開先ディレクトリ全体を対象にプロセスを探します。
 
 バックグラウンド常駐を有効にしている場合は、ウィンドウを閉じてもプロセスが残ります。システムトレイのアイコンなどからアプリを終了してから次に進んでください。
 
@@ -184,9 +186,9 @@ fi
 
 ### 3. サンドボックス設定とアイコンを再適用する（必要な場合）
 
-手順 2 で `chrome-sandbox` を Google Chrome のヘルパーへのシンボリックリンクに差し替えていた場合、その設定は展開先ディレクトリ内にあるため引き継がれません。手順 2 のシンボリックリンク作成コマンドをもう一度実行してください。
+インストール時に「SUID サンドボックスのエラーが出る場合」の手順で `chrome-sandbox` をシンボリックリンクに差し替えていた場合、その設定は展開先ディレクトリ内にあるため引き継がれません。同じ手順のシンボリックリンク作成コマンドをもう一度実行してください。
 
-アプリアイコンが更新されたバージョンでは、手順 3 の Python スクリプトを再実行すると `~/.local/share/icons/antigravity-app.png` を新しいアイコンで上書きできます。
+アプリアイコンが更新されたバージョンでは、インストール時の「3. アプリ同梱のアイコンを取り出す」の Python スクリプトを再実行します。`~/.local/share/icons/antigravity-app.png` が新しいアイコンで上書きされます。
 
 ### 4. バージョンと起動を確認してバックアップを削除する
 
