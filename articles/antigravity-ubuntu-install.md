@@ -6,12 +6,12 @@ topics: ["antigravity", "googleantigravity", "ubuntu", "linux", "gnome"]
 published: true
 ---
 
-<!-- cspell:ignore asar elif EPIPE gio googleantigravity pathlib readlink setuid startswith xdg xzf -->
+<!-- cspell:ignore asar elif EPIPE gio googleantigravity mktemp pathlib pgrep readlink rmdir setuid startswith xdg XXXXXX xzf -->
 
 ## はじめに
 
 Antigravity の Linux x64 版は `tar.gz` で配布されており、展開したディレクトリにはアイコン画像や `.desktop` ファイルが含まれていません。
-この記事では、Antigravity をユーザー専用のディレクトリ（`~/.local/opt/Antigravity-x64`）に展開し、Ubuntu のアプリ一覧からクリックで起動できるようにする手順をまとめます。
+この記事では、Antigravity をユーザー専用のディレクトリ（`~/.local/opt/Antigravity-x64`）に展開し、Ubuntu のアプリ一覧からクリックで起動できるようにする手順と、バージョンアップ手順をまとめます。
 
 ![デスクトップのスクリーンショット](/images/antigravity-ubuntu-install/ubuntu-desktop-capture.jpg)
 
@@ -144,3 +144,81 @@ install -m 755 "$HOME/.local/share/applications/antigravity.desktop" "$shortcut"
 ```
 
 デスクトップの **Antigravity** をダブルクリックして起動を確かめます。「信頼されていない」と表示された場合は、アイコンを右クリックして **「起動を許可」** を選んでください。
+
+## バージョンアップする
+
+新しいバージョンが公開されたら、既存の展開先ディレクトリ（`~/.local/opt/Antigravity-x64`）を新しいアーカイブの中身と入れ替えます。
+
+設定や会話履歴などのユーザーデータは `~/.config/Antigravity` や `~/.gemini/antigravity` など展開先の外に保存されるため、ディレクトリを入れ替えても消えません。`.desktop` ファイルも固定パスを参照しているため、通常は作り直す必要はありません。
+
+### 1. Antigravity を終了する
+
+起動中のままファイルを差し替えないよう、Antigravity を終了します。端末で次のコマンドを実行し、何も出力されないこと（終了コード `1`）を確認してください。
+
+```bash
+pgrep -f "$HOME/.local/opt/Antigravity-x64/antigravity"
+```
+
+バックグラウンド常駐を有効にしている場合は、ウィンドウを閉じてもプロセスが残ります。システムトレイのアイコンなどからアプリを終了してから次に進んでください。
+
+### 2. 新しいアーカイブを展開して入れ替える
+
+[Antigravity 公式ダウンロードページ](https://antigravity.google/download)から新しい `Antigravity.tar.gz` をダウンロードし、`~/Downloads/Antigravity.tar.gz` に保存します。同名の古いファイルが残っているとブラウザが別名（`Antigravity (1).tar.gz` など）で保存する場合があるため、事前に古いアーカイブを削除するか、以下のコマンドのファイル名を保存先に合わせてください。
+
+既存のディレクトリへ直接上書き展開すると旧バージョン固有のファイルが残るため、`~/.local/opt` 配下の一時ディレクトリに展開してから入れ替えます。現在の `~/.local/opt/Antigravity-x64` は `~/.local/opt/Antigravity-x64.bak` に退避され、以前のバックアップがすでにある場合は削除して上書きします。
+
+```bash
+opt="$HOME/.local/opt"
+tmp="$(mktemp -d "$opt/Antigravity-x64.new.XXXXXX")"
+if tar -xzf "$HOME/Downloads/Antigravity.tar.gz" -C "$tmp" &&
+   [ -x "$tmp/Antigravity-x64/antigravity" ]; then
+  rm -rf "$opt/Antigravity-x64.bak" &&
+    mv "$opt/Antigravity-x64" "$opt/Antigravity-x64.bak" &&
+    mv "$tmp/Antigravity-x64" "$opt/Antigravity-x64" &&
+    rmdir "$tmp"
+else
+  rm -rf "$tmp"
+  echo "展開に失敗したため、既存のディレクトリを変更せずに中止しました。"
+fi
+```
+
+### 3. サンドボックス設定とアイコンを再適用する（必要な場合）
+
+手順 2 で `chrome-sandbox` を Google Chrome のヘルパーへのシンボリックリンクに差し替えていた場合、その設定は展開先ディレクトリ内にあるため引き継がれません。手順 2 のシンボリックリンク作成コマンドをもう一度実行してください。
+
+アプリアイコンが更新されたバージョンでは、手順 3 の Python スクリプトを再実行すると `~/.local/share/icons/antigravity-app.png` を新しいアイコンで上書きできます。
+
+### 4. バージョンと起動を確認してバックアップを削除する
+
+展開したアプリのバージョンは、`resources/app.asar` 内の `package.json` から確認できます。
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+import json
+import struct
+
+archive = Path.home() / ".local/opt/Antigravity-x64/resources/app.asar"
+with archive.open("rb") as source:
+    _, header_size, _, json_size = struct.unpack("<4I", source.read(16))
+    files = json.loads(source.read(json_size))["files"]
+    pkg = files["package.json"]
+    source.seek(8 + header_size + int(pkg["offset"]))
+    print(json.loads(source.read(pkg["size"]))["version"])
+PY
+```
+
+想定したバージョン番号が表示されたら、アプリ一覧または端末から Antigravity を起動してウィンドウが開くことを確かめます。問題がなければ、退避した旧バージョンを削除します。
+
+```bash
+rm -rf "$HOME/.local/opt/Antigravity-x64.bak"
+```
+
+新しいバージョンで起動できないなどの問題が出た場合は、アプリを終了したうえで次のコマンドを実行すると退避した旧バージョンへ戻せます。
+
+```bash
+if [ -d "$HOME/.local/opt/Antigravity-x64.bak" ]; then
+  rm -rf "$HOME/.local/opt/Antigravity-x64" &&
+    mv "$HOME/.local/opt/Antigravity-x64.bak" "$HOME/.local/opt/Antigravity-x64"
+fi
+```
