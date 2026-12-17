@@ -18,7 +18,7 @@ Antigravity の Linux x64 版は `tar.gz` で配布されており、展開し�
 確認した環境と前提は次のとおりです。
 
 - OS: Ubuntu 26.04.1 LTS（x86_64）
-- Antigravity: 2.35.1（Linux x64 版）
+- Antigravity: 2.41.2（Linux x64 版）
 - 必要なコマンド: `python3`、`desktop-file-validate`、`update-desktop-database`（後者 2 つは `desktop-file-utils` パッケージに含まれる）
 - サンドボックスのエラー回避に Google Chrome のヘルパーを使う場合は、Google Chrome がインストール済みであること（`/opt/google/chrome/chrome-sandbox` が存在する環境）
 
