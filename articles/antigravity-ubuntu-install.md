@@ -10,19 +10,27 @@ published: true
 
 ## はじめに
 
-Antigravity の Linux x64 版は `tar.gz` で配布されており、展開したディレクトリにはアイコン画像や `.desktop` ファイルが含まれていません。
-この記事では、Antigravity をユーザー専用のディレクトリ（`~/.local/opt/Antigravity-x64`）に展開し、Ubuntu のアプリ一覧からクリックで起動できるようにする手順と、バージョンアップ手順をまとめます。
+:::message
+Antigravity 2.2.1 以降は、Debian / Ubuntu 向けに deb パッケージが提供されています。Ubuntu では deb 版を推奨します。アプリ一覧への登録がインストール時に行われ、以後の更新も `apt` で受け取れます。
+
+新規にインストールする場合は、[公式ダウンロードページ](https://antigravity.google/download)から deb を入手し、`sudo apt install ./Antigravity.deb` を実行します。以降の tar.gz 版の手順は不要です。
+
+この記事の手順で tar.gz 版を導入済みの場合は、「[deb 版へ移行する](#deb-版へ移行する)」に進んでください。
+:::
+
+Antigravity の Linux x64 版は `tar.gz` でも配布されており、展開したディレクトリにはアイコン画像や `.desktop` ファイルが含まれていません。
+この記事では、Antigravity をユーザー専用のディレクトリ（`~/.local/opt/Antigravity-x64`）に展開し、Ubuntu のアプリ一覧からクリックで起動できるようにする手順をまとめます。バージョンアップと deb 版への移行の手順も扱います。
 
 ![デスクトップのスクリーンショット](/images/antigravity-ubuntu-install/ubuntu-desktop-capture.jpg)
 
 確認した環境と前提は次のとおりです。
 
 - OS: Ubuntu 26.04.1 LTS（x86_64）
-- Antigravity: 2.41.2（Linux x64 版）
+- Antigravity: 2.41.2（Linux x64 の tar.gz 版）、2.43.1（移行先の deb 版）
 - 必要なコマンド: `python3`、`desktop-file-validate`、`update-desktop-database`（後者 2 つは `desktop-file-utils` パッケージに含まれる）
 - サンドボックスのエラー回避に Google Chrome のヘルパーを使う場合は、Google Chrome がインストール済みであること（`/opt/google/chrome/chrome-sandbox` が存在する環境）
 
-前提のコマンドがそろっていれば、手順はすべて `sudo` を使わず一般ユーザーの権限で実行できます。
+前提のコマンドがそろっていれば、tar.gz 版の手順はすべて `sudo` を使わず一般ユーザーの権限で実行できます。deb 版への移行では、パッケージのインストールに `sudo` を使います。
 
 ## 1. アーカイブを展開する
 
@@ -223,4 +231,67 @@ if [ -d "$HOME/.local/opt/Antigravity-x64.bak" ]; then
   rm -rf "$HOME/.local/opt/Antigravity-x64" &&
     mv "$HOME/.local/opt/Antigravity-x64.bak" "$HOME/.local/opt/Antigravity-x64"
 fi
+```
+
+## deb 版へ移行する
+
+[公式の移行案内](https://antigravity.google/docs/getting-started/#upgrading-from-an-older-linux-install)では、deb をインストールしたあとに `tar.gz` の展開先を削除するよう案内されています。ここでは、この記事の手順で作成したランチャーやアイコンも合わせて片付けます。
+
+deb 版も `~/.config/Antigravity` と `~/.gemini/antigravity` を使うため、この 2 つは削除しないでください。2.41.2 の tar.gz 版から 2.43.1 の deb 版へ移行した環境では、ログイン状態が引き継がれました。
+
+### 1. tar.gz 版を終了して deb をインストールする
+
+「バージョンアップする」の手順 1 と同じ方法で、tar.gz 版のプロセスが残っていないことを確認します。
+
+[Antigravity 公式ダウンロードページ](https://antigravity.google/download)から「Debian / Ubuntu (.deb)」の x64 版をダウンロードし、`~/Downloads/Antigravity.deb` に保存してインストールします。
+
+```bash
+sudo apt install "$HOME/Downloads/Antigravity.deb"
+```
+
+パッケージ名は `antigravity-app` で、本体は `/opt/Antigravity` に配置されます。更新用の `apt` リポジトリも `/etc/apt/sources.list.d/antigravity-app.list` に登録されます。
+
+### 2. antigravity:// リンクの関連付けを切り替える
+
+`antigravity://` リンクが tar.gz 版のランチャーに関連付けられていることがあります。旧ランチャーを削除する前に、deb 版の `antigravity-app.desktop` へ切り替えます。
+
+```bash
+xdg-mime default antigravity-app.desktop x-scheme-handler/antigravity
+xdg-mime query default x-scheme-handler/antigravity
+```
+
+`antigravity-app.desktop` と表示されれば切り替え完了です。
+
+### 3. deb 版の起動を確認する
+
+アプリ一覧から **Antigravity App** を起動します。旧版の **Antigravity** も残っているため、名前を確かめて選んでください。ウィンドウが開いたら、次のコマンドで deb 版のプロセスが動いていることを確認します。
+
+```bash
+pgrep -af "^/opt/Antigravity/"
+```
+
+deb には AppArmor プロファイルが含まれており、確認した環境では `chrome-sandbox` を Chrome のヘルパーに差し替えなくても起動できました。
+
+### 4. tar.gz 版のファイルを削除する
+
+deb 版でログイン状態や会話履歴を確認できたら、tar.gz 版の本体とバックアップ、ランチャー、アイコンを削除します。
+
+```bash
+rm -rf "$HOME/.local/opt/Antigravity-x64" "$HOME/.local/opt/Antigravity-x64.bak"
+rm -f "$HOME/.local/share/applications/antigravity.desktop" \
+  "$HOME/.local/share/icons/antigravity-app.png"
+update-desktop-database "$HOME/.local/share/applications"
+```
+
+手順 5 でデスクトップにショートカットを置いていた場合は、それも削除します。
+
+```bash
+rm -f "$(xdg-user-dir DESKTOP)/Antigravity.desktop"
+```
+
+アプリ一覧に **Antigravity App** だけが表示されれば移行完了です。以後は次のコマンドで更新できます。
+
+```bash
+sudo apt update
+sudo apt install --only-upgrade antigravity-app
 ```
